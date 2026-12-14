@@ -1,0 +1,489 @@
+=====================================================================
+STUDENT PLACEMENT ELIGIBILITY CHECKER
+CA-4 ENHANCEMENTS - WHAT WAS ADDED AND WHY
+=====================================================================
+
+This file explains every enhancement made to the project for CA-4, the
+syllabus topic each one covers, and the answers to give in viva.
+
+
+---------------------------------------------------------------------
+1. NEW FILES ADDED
+---------------------------------------------------------------------
+
+src/Result.java
+    Generic result container: Result<T>
+
+src/CollectionUtil.java
+    Generic helper methods: mapList(), filterList(), maxOf()
+
+src/ActivityLog.java
+    Background logger using producer/consumer threads
+
+data/companies.csv
+    Company data now stored in a CSV file instead of being hardcoded
+
+
+---------------------------------------------------------------------
+2. GENERICS  (Lecture 24)
+---------------------------------------------------------------------
+
+WHAT WAS ADDED
+    a) Generic class  ->  Result<T> in src/Result.java
+       addStudent(), addCompany() and deleteStudent() now return
+       Result<Student> / Result<Company> instead of a plain boolean.
+
+           Result<Student> result = manager.addStudent(s);
+           if (result.isSuccess()) { ... }
+           System.out.println(result.getMessage());
+
+       Before, the caller got only true/false and had to rebuild the
+       message itself. Now the caller gets the outcome AND the reason.
+
+    b) Generic methods with TWO type parameters  ->
+           public static <T, R> List<R> mapList(List<T> items,
+                                                Function<T, R> mapper)
+
+       Takes a list of one type and returns a list of another type.
+
+    c) BOUNDED type parameter  ->
+           public static <T extends Comparable<? super T>> T maxOf(List<T> items)
+
+       This is used by PlacementManager.topCgpa() to find the student
+       with the highest CGPA.
+
+    d) Diamond operator  ->  new ArrayList<>()  and  new HashMap<>()
+       Every place that had new ArrayList<Student>() was shortened to
+       new ArrayList<>(); the compiler infers the type.
+
+    e) Programmed to the interface, not the class:
+       methods now return List<Student> instead of ArrayList<Student>.
+
+WHY
+    Generics give compile-time type safety. Without the type parameter,
+    an ArrayList could hold a Company object inside a student list and
+    the program would only fail at runtime with a ClassCastException.
+
+VIVA ANSWERS
+    Q: What is the purpose of generics?
+    A: They move type checking from runtime to compile time, remove the
+       need for casting, and let one class work with many types safely.
+
+    Q: What is a bounded type parameter?
+    A: `T extends Comparable<? super T>` restricts T to types that can be
+       compared to themselves. That is why compareTo() can legally be
+       called inside maxOf(), even though the method does not know yet
+       whether T will be Student or Company.
+
+    Q: What does the diamond operator do?
+    A: It lets the compiler infer the type argument from the variable's
+       declared type, so the right-hand side does not repeat it.
+
+    Q: Can a generic array be created, e.g. new T[10]?
+    A: No. Type parameters are erased at runtime, so the array's real
+       component type is unknown. You use ArrayList<T> or a cast instead.
+
+
+---------------------------------------------------------------------
+3. LAMBDA EXPRESSIONS AND STREAM API  (Lectures 21-23)
+---------------------------------------------------------------------
+
+The old code used explicit for-loops everywhere. Those loops were
+replaced with stream pipelines.
+
+a) FILTER + SORTED + METHOD REFERENCE
+   PlacementManager.filterEligible() :
+
+       return students.stream()
+               .filter(company::isEligible)
+               .sorted()
+               .collect(Collectors.toList());
+
+   `company::isEligible` is a METHOD REFERENCE to the interface method
+   EligibilityRule.isEligible(Student). It is the same as writing
+   `s -> company.isEligible(s)` but shorter and more readable.
+
+b) FIND FIRST + OR ELSE
+   PlacementManager.findStudent() :
+
+       return students.stream()
+               .filter(s -> s.getRollNo().equalsIgnoreCase(rollNo.trim()))
+               .findFirst()
+               .orElse(null);
+
+c) LAMBDA IN A REMOVE
+   PlacementManager.deleteStudent() :
+
+       students.removeIf(s -> s.getRollNo().equalsIgnoreCase(rollNo));
+
+d) COMPARATOR CHAIN (Comparator vs Comparable)
+   PlacementManager.getRankedByBranchThenCgpa() :
+
+       .sorted(Comparator.comparing(Student::getBranch)
+               .thenComparing(Comparator.comparingDouble(Student::getCgpa).reversed()))
+
+e) LIMIT (short-circuiting operation)
+   PlacementManager.getTopStudents(3) shows the Top 3 students.
+   Displayed in the new Statistics tab of the web page.
+
+f) GROUPING BY + COUNTING
+   PlacementManager.branchWiseCount() :
+
+       students.stream()
+               .collect(Collectors.groupingBy(Student::getBranch,
+                        TreeMap::new, Collectors.counting()));
+
+   placementManager.backlogBuckets() groups students into 0 / 1 / 2 / 3+
+   backlog buckets using a classifier lambda.
+
+g) DISTINCT
+   PlacementManager.distinctBranches() - the unique branches present.
+
+h) REDUCE / AGGREGATE
+   averageCgpa()      -> .mapToDouble(Student::getCgpa).average()
+   countNoBacklog()   -> .filter(...).count()
+   countEligible()    -> .filter(company::isEligible).count()
+   topCgpa()          -> bounded generic maxOf()
+
+i) MAP + JOINING (building text)
+   buildReport() and saveStudentsToCsv() no longer build strings in a
+   while-loop. They map each object to a line and join the lines:
+
+       .map(s -> ...).collect(Collectors.joining())
+
+j) STREAMS IN THE WEB LAYER
+   WebApp.home() builds every HTML table with:
+
+       stream().map(object -> "<tr>...</tr>").collect(joining("\n"))
+
+   This replaced the old StringBuilder + for-loop code.
+
+k) INTSTREAM
+   Ranked lists use IntStream.range(0, ranked.size()).mapToObj(i -> ...)
+   so the row index can be used as the rank number.
+
+NOTE ON LAZINESS (important viva point)
+   Intermediate operations (filter, map, sorted) are LAZY: they do
+   nothing until a terminal operation (collect, count, forEach, average)
+   is called. That is why a whole pipeline runs in one pass.
+
+NOTE ON WHEN NOT TO USE STREAMS
+   loadStudentsFromFile() was deliberately LEFT as a normal while-loop,
+   because it must report the line number of every malformed CSV row and
+   streams do not naturally expose line numbers. This shows the correct
+   judgment of when a loop is clearer than a stream.
+
+VIVA ANSWERS
+   Q: What is a lambda expression?
+   A: A short way to implement a functional interface, e.g.
+      s -> s.getCgpa() > 8, without writing an anonymous class.
+
+   Q: What is a functional interface?
+   A: An interface with exactly one abstract method. Predicate,
+      Function, Consumer, Supplier and Comparator are examples from
+      java.util.function. That is why a lambda can be assigned to them.
+
+   Q: Difference between intermediate and terminal operations?
+   A: Intermediate operations return a new Stream and are lazy
+      (filter, map, sorted, distinct, limit, skip). Terminal operations
+      produce a result and trigger the work (collect, count, forEach,
+      reduce, average, max).
+
+   Q: Difference between map() and flatMap()?
+   A: map() does a one-to-one transformation. flatMap() produces a
+      stream per element and flattens them into one stream.
+
+   Q: Difference between Comparable and Comparator?
+   A: Comparable defines the natural ordering inside the class
+      (Student.compareTo, sorted by CGPA then roll number).
+      Comparator is an external ordering object, so many different
+      orderings are possible without touching the class.
+
+   Q: Stream vs collection?
+   A: A collection stores data. A stream does not store data; it is a
+      pipeline that processes data and is consumed once.
+
+
+---------------------------------------------------------------------
+4. MULTITHREADING AND INTER-THREAD COMMUNICATION (Lectures 15-16)
+---------------------------------------------------------------------
+
+Before this change the web server handled one request at a time, so
+there was no shared mutable state and no thread question could be
+answered. Two things were added.
+
+a) THREAD POOL FOR HTTP REQUESTS  (WebApp.main)
+
+       server.setExecutor(Executors.newFixedThreadPool(4));
+
+   Requests are now handled by 4 worker threads at the same time.
+
+b) PlacementManager MADE THREAD-SAFE
+   Because of (a), several request threads can now touch the same data.
+   Every public method of PlacementManager is synchronized, which makes
+   the object itself the monitor:
+
+       public synchronized Result<Student> addStudent(Student student)
+
+   Without this, two simultaneous adds of the same roll number could
+   both pass the duplicate check and race past each other.
+
+   getAllStudents() also returns an UNMODIFIABLE COPY:
+
+       return Collections.unmodifiableList(new ArrayList<>(students));
+
+   so no caller can modify the live list behind the manager's back.
+
+c) PRODUCER / CONSUMER BACKGROUND LOGGER  (src/ActivityLog.java)
+
+   This is the main inter-thread communication example.
+
+    - HTTP request threads call record(...) and return immediately.
+      They only enqueue a line; they never touch the disk.  (PRODUCER)
+
+    - One background daemon thread writes the queued lines to
+      data/activity.log.                                  (CONSUMER)
+
+   The shared buffer is a bounded ArrayDeque with the guarded block:
+
+       synchronized (queue) {
+           while (queue.isEmpty() && running) {
+               queue.wait();         // release monitor, sleep
+           }
+           ...
+       }
+
+       synchronized (queue) {
+           queue.addLast(line);
+           queue.notifyAll();        // wake the consumer
+       }
+
+    - wait() and notifyAll() are methods of Object, so ANY object can be
+      used as a monitor. That is why an ArrayDeque can be the lock.
+    - The writer does its file I/O OUTSIDE the synchronized block, so a
+      slow disk never blocks the request threads.
+    - The buffer is bounded (MAX_LINES = 500) and drops the oldest line
+      when full, so memory cannot grow without limit.
+    - The thread is a DAEMON, so it does not keep the JVM alive.
+
+VIVA ANSWERS
+   Q: What is inter-thread communication?
+   A: Threads sharing data must coordinate. wait() releases the monitor
+      and blocks until another thread calls notify()/notifyAll().
+
+   Q: Why must wait() be called inside a while loop, not an if?
+   A: Because of spurious wake-ups and because another thread may consume
+      the item first. The condition must be re-checked after waking.
+      That is the rule for a correct guarded block.
+
+   Q: Why is wait() inside a synchronized block?
+   A: wait() gives up the monitor, so the caller must already hold it,
+      otherwise it throws IllegalMonitorStateException.
+
+   Q: Difference between notify() and notifyAll()?
+   A: notify() wakes one arbitrary waiting thread; notifyAll() wakes all
+      of them, and they compete for the monitor. notifyAll() is safer
+      when more than one thread may be waiting.
+
+   Q: Difference between sleep() and wait()?
+   A: sleep() holds the monitor and just pauses. wait() releases the
+      monitor so others can work.
+
+   Q: What does synchronized guarantee?
+   A: Mutual exclusion (only one thread at a time in the block/method)
+      and memory visibility (changes are seen by the next thread that
+      enters).
+
+   Q: Why a thread pool instead of a new Thread per request?
+   A: Creating a thread is expensive. A pool reuses a fixed number of
+      threads and bounds the number of concurrent requests.
+
+
+---------------------------------------------------------------------
+5. FILE HANDLING AND EXCEPTION-SAFE RESOURCE MANAGEMENT (Lectures 25-27)
+---------------------------------------------------------------------
+
+a) TRY-WITH-RESOURCES EVERYWHERE
+   The old code used the pre-Java-7 pattern:
+
+       BufferedReader br = new BufferedReader(...);
+       try { ... } finally { br.close(); }
+
+   Every reader/writer now uses try-with-resources:
+
+       try (BufferedReader br = Files.newBufferedReader(Path.of(fileName),
+               StandardCharsets.UTF_8)) {
+           ...
+       }
+
+   Applied in: loadStudentsFromFile, loadCompaniesFromFile,
+   saveStudentsToCsv, saveCompaniesToCsv, exportReport, ActivityLog.append.
+
+b) CSV IS NOW READ **AND** WRITTEN
+   Before, data/students.csv was read once at startup and then never
+   touched. A student added from the web page lived only in memory and
+   disappeared when the server stopped.
+
+   New methods in PlacementManager:
+
+       saveStudentsToCsv(String fileName)   // collection -> CSV
+       saveCompaniesToCsv(String fileName)  // collection -> CSV
+
+   They are called after every successful add / delete / export, so the
+   CSV is always in sync with memory.
+
+   RESULT: a record added in the browser now survives a server restart.
+   This was the bug reported earlier ("does it get saved to the csv?").
+
+c) COMPANIES MOVED OUT OF HARDCODED CODE
+   The four default companies used to be created in WebApp.main().
+   Now they are seeded into data/companies.csv on first run and loaded
+   from the file afterwards, so companies are real persisted data too.
+
+d) BETTER ERROR REPORTING ON IMPORT
+   loadStudentsFromFile() now prints the LINE NUMBER of a bad row:
+
+       Skipped line 7 (CGPA must be between 0 and 10): ...
+
+e) CSV FORMAT PRESERVED
+   CGPA is written with two decimals (String.format("%.2f")), so the
+   file keeps the same "8.75" style it was written in and the CSV does
+   not churn on every save.
+
+VIVA ANSWERS
+   Q: What is try-with-resources?
+   A: A try statement that declares one or more AutoCloseable resources
+      and closes them automatically at the end, even if an exception is
+      thrown. It removes the need for a finally block.
+
+   Q: Why is it better than finally { close(); }?
+   A: It is shorter, it closes in reverse order of declaration, it
+      handles suppressed exceptions properly, and it cannot be forgotten.
+      In the old style, if close() itself threw, the original exception
+      was lost.
+
+   Q: Byte streams vs character streams?
+   A: Byte streams (FileInputStream/FileOutputStream) move raw 8-bit
+      bytes and are for binary data. Character streams (FileReader/
+      FileWriter, BufferedReader/BufferedWriter) handle text and apply a
+      charset, which is why they are used for CSV here.
+
+   Q: Why specify UTF-8 explicitly?
+   A: So the file is read and written identically on any machine,
+      instead of depending on the platform default charset.
+
+
+---------------------------------------------------------------------
+6. OTHER IMPROVEMENTS
+---------------------------------------------------------------------
+
+a) CASE-INSENSITIVE COMPANY LOOKUP  (bug fix)
+   findStudent() compared case-insensitively but findCompany() did a
+   raw map lookup. Adding "tcs" beside an existing "TCS" created a
+   duplicate, and checkEligibility("101","tcs") failed.
+   The map key is now normalised:
+
+       private String key(String name) {
+           return name.trim().toUpperCase();
+       }
+
+b) DELETE STUDENT  (the "D" in CRUD)
+   New route /deleteStudent, new button on every student row, and
+   PlacementManager.deleteStudent(). Deleting also rewrites the CSV.
+
+c) UNMODIFIABLE COLLECTION
+   getAllStudents() returns Collections.unmodifiableList(...) so the
+   internal list cannot be changed by a caller.
+
+d) CLEAN COMPILE
+   InvalidDataException now declares serialVersionUID, because exception
+   classes are Serializable. The project compiles with
+   javac -Xlint:all with zero warnings.
+
+e) STATISTICS TAB IN THE WEB UI
+   New tab showing students per branch (groupingBy) and Top 3 students
+   by CGPA (limit). New "Average CGPA" stat card on the dashboard.
+
+f) CONSOLE MENU ITEM 10: "Show Statistics (streams)"
+   Prints branch-wise counts, backlog buckets, distinct branches,
+   average CGPA, top CGPA and the top 3 students.
+
+
+---------------------------------------------------------------------
+7. FILES MODIFIED
+---------------------------------------------------------------------
+
+src/PlacementManager.java   streams, synchronized, generics in return
+                            types, CSV save methods, deleteStudent,
+                            statistics helpers
+src/WebApp.java             thread pool, Result<T>, streams for HTML,
+                            /deleteStudent route, CSV persistence calls,
+                            activity log calls, new CSV paths
+src/Main.java               Result<T>, stream-based menus, new statistics
+                            option, CSV saving after add
+src/InvalidDataException.java  added serialVersionUID
+web/index.html              Statistics tab, Average CGPA card, Delete
+                            column and delete button
+web/style.css               small button style for the Delete action
+
+
+---------------------------------------------------------------------
+8. HOW TO RUN AND DEMO
+---------------------------------------------------------------------
+
+WEB VERSION
+    run-web.bat
+    then open http://localhost:8080
+
+CONSOLE VERSION
+    run.bat
+
+DEMO SCRIPT FOR THE EVALUATION (in this order)
+    1. Show the Statistics tab  -> streams: groupingBy, limit, average
+    2. Add a student in the browser
+    3. Open data/students.csv   -> the new row is there (CSV write)
+    4. Stop the server, start it again
+    5. The student is still listed -> persistence proof
+    6. Open data/activity.log   -> the background consumer thread wrote
+                                   the log line (producer/consumer)
+    7. Point at synchronized in PlacementManager and explain the thread
+       pool in WebApp.main
+    8. Point at try (BufferedReader ...) and explain resource handling
+    9. Point at Result<T> and CollectionUtil.maxOf and explain generics
+
+
+---------------------------------------------------------------------
+9. SYLLABUS COVERAGE SUMMARY
+---------------------------------------------------------------------
+
+Lecture 15-16  Inter-thread communication
+               -> Executors pool, synchronized methods, wait/notifyAll,
+                  guarded block, producer-consumer in ActivityLog
+
+Lecture 21-22  Lambda expressions and functional interfaces
+               -> lambdas and method references throughout,
+                  Comparator chaining, removeIf, Predicate/Function
+
+Lecture 23     Stream fundamentals and intermediate operations
+               -> filter, map, sorted, distinct, limit, IntStream,
+                  laziness explained, when NOT to use streams
+
+Lecture 24     Generics
+               -> generic class Result<T>, generic methods <T,R>,
+                  bounded type parameter, diamond operator
+
+Lecture 25     Byte/character streams, FileReader/FileWriter
+               -> Files.newBufferedReader / newBufferedWriter with an
+                  explicit charset
+
+Lecture 26-27  File handling with collections, CSV read-write,
+               validation, exception-safe resource handling
+               -> CSV import AND export, try-with-resources, line
+                  numbers in validation errors
+
+Lectures 17-20 (JDBC) are NOT covered yet. That is the next step if
+more time is available: a StudentDao with DriverManager,
+PreparedStatement parameter binding, executeQuery/executeUpdate and
+ResultSet-to-object mapping.
+
+=====================================================================

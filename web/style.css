@@ -510,6 +510,11 @@ input:focus, select:focus {
     border-color: var(--brand);
 }
 
+.btn-small {
+    padding: 4px 10px;
+    font-size: 12px;
+}
+
 .btn-light {
     background: rgba(255, 255, 255, 0.16);
     color: #ffffff;

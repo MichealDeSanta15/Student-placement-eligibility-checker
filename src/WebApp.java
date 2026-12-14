@@ -10,40 +10,72 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.stream.Collectors;
 
 public class WebApp {
     private static PlacementManager manager = new PlacementManager();
+    private static ActivityLog activityLog = new ActivityLog("data/activity.log");
+
+    private static final String STUDENTS_CSV = "data/students.csv";
+    private static final String COMPANIES_CSV = "data/companies.csv";
+    private static final String REPORT_FILE = "report.txt";
 
     public static void main(String[] args) {
         try {
-            manager.addCompany(new Company("TCS", 6.0, 1));
-            manager.addCompany(new Company("Infosys", 7.0, 0));
-            manager.addCompany(new Company("Amazon", 8.5, 0));
-            manager.addCompany(new Company("Wipro", 6.5, 2));
+            // Companies now come from CSV when it exists, otherwise defaults are seeded.
+            if (!Files.exists(Path.of(COMPANIES_CSV))) {
+                addDefaultCompanies();
+                manager.saveCompaniesToCsv(COMPANIES_CSV);
+            } else {
+                manager.loadCompaniesFromFile(COMPANIES_CSV);
+            }
+
             int count;
             try {
-                count = manager.loadStudentsFromFile("data/students.csv");
+                count = manager.loadStudentsFromFile(STUDENTS_CSV);
             } catch (IOException e) {
-                System.out.println("Could not read data/students.csv");
+                System.out.println("Could not read " + STUDENTS_CSV);
                 System.out.println("Please run the program from the project folder (JAVA_proj).");
                 return;
             }
+
+            activityLog.start();
 
             HttpServer server = HttpServer.create(new InetSocketAddress(8080), 0);
             server.createContext("/", WebApp::home);
             server.createContext("/check", WebApp::check);
             server.createContext("/addStudent", WebApp::addStudent);
             server.createContext("/addCompany", WebApp::addCompany);
+            server.createContext("/deleteStudent", WebApp::deleteStudent);
             server.createContext("/export", WebApp::export);
             server.createContext("/style.css", WebApp::style);
             server.createContext("/script.js", WebApp::script);
+
+            // THREAD POOL (Lectures 15-16): requests are handled concurrently instead
+            // of one at a time. PlacementManager is synchronized because of this.
+            server.setExecutor(Executors.newFixedThreadPool(4));
+
             server.start();
 
-            System.out.println("Loaded " + count + " students from data/students.csv");
+            System.out.println("Loaded " + count + " students from " + STUDENTS_CSV);
             System.out.println("Open http://localhost:8080 in your browser");
             System.out.println("Press Ctrl+C to stop the server");
         } catch (Exception e) {
             System.out.println("Could not start the web app: " + e.getMessage());
+        }
+    }
+
+    private static void addDefaultCompanies() {
+        try {
+            manager.addCompany(new Company("TCS", 6.0, 1));
+            manager.addCompany(new Company("Infosys", 7.0, 0));
+            manager.addCompany(new Company("Amazon", 8.5, 0));
+            manager.addCompany(new Company("Wipro", 6.5, 2));
+        } catch (InvalidDataException e) {
+            System.out.println("Error adding default company: " + e.getMessage());
         }
     }
 
@@ -61,91 +93,110 @@ public class WebApp {
         String msg = query.get("msg");
         if (msg != null) {
             String style = "msg";
-            if (msg.startsWith("Could not") || msg.contains("already exists")) {
+            if (msg.startsWith("Could not") || msg.contains("already exists")
+                    || msg.contains("not found")) {
                 style = "msg error";
             }
             message = "<div class=\"" + style + "\">" + escape(msg) + "</div>";
         }
 
-        ArrayList<Student> students = manager.getAllStudents();
-        ArrayList<Company> companies = manager.getAllCompanies();
+        List<Student> students = manager.getAllStudents();
+        List<Company> companies = manager.getAllCompanies();
 
-        StringBuilder studentRows = new StringBuilder();
-        for (Student s : students) {
-            studentRows.append("<tr><td>" + escape(s.getRollNo()) + "</td><td>" + escape(s.getName())
-                    + "</td><td>" + escape(s.getBranch()) + "</td><td class=\"cgpa\">"
-                    + s.getCgpa() + "</td><td class=\"num\">" + backlogPill(s.getBacklogs())
-                    + "</td></tr>\n");
-        }
+        // All row building below is a stream pipeline: map object -> HTML string,
+        // then collect(joining). No manual StringBuilder loop.
+        String studentRows = students.stream()
+                .map(s -> "<tr><td>" + escape(s.getRollNo()) + "</td><td>" + escape(s.getName())
+                        + "</td><td>" + escape(s.getBranch()) + "</td><td class=\"cgpa\">"
+                        + s.getCgpa() + "</td><td class=\"num\">" + backlogPill(s.getBacklogs())
+                        + "</td><td class=\"num\"><form method=\"post\" action=\"/deleteStudent\""
+                        + " onsubmit=\"return confirm('Delete this student?')\">"
+                        + "<input type=\"hidden\" name=\"roll\" value=\"" + escape(s.getRollNo()) + "\">"
+                        + "<button class=\"btn btn-ghost btn-small\" type=\"submit\">Delete</button>"
+                        + "</form></td></tr>")
+                .collect(Collectors.joining("\n"));
         if (students.isEmpty()) {
-            studentRows.append("<tr><td colspan=\"5\">No students yet.</td></tr>\n");
+            studentRows = "<tr><td colspan=\"6\">No students yet.</td></tr>";
         }
 
-        StringBuilder companyRows = new StringBuilder();
-        for (Company c : companies) {
-            companyRows.append("<tr><td>" + escape(c.getName()) + "</td><td class=\"num\">"
-                    + c.getMinCgpa() + "</td><td class=\"num\">" + c.getMaxBacklogs()
-                    + "</td><td class=\"num\"><span class=\"count\">" + countEligible(c)
-                    + "</span></td></tr>\n");
-        }
+        String companyRows = companies.stream()
+                .map(c -> "<tr><td>" + escape(c.getName()) + "</td><td class=\"num\">"
+                        + c.getMinCgpa() + "</td><td class=\"num\">" + c.getMaxBacklogs()
+                        + "</td><td class=\"num\"><span class=\"count\">"
+                        + manager.countEligible(c) + "</span></td></tr>")
+                .collect(Collectors.joining("\n"));
         if (companies.isEmpty()) {
-            companyRows.append("<tr><td colspan=\"4\">No companies yet.</td></tr>\n");
+            companyRows = "<tr><td colspan=\"4\">No companies yet.</td></tr>";
         }
 
-        StringBuilder studentOptions = new StringBuilder();
-        for (Student s : students) {
-            studentOptions.append("<option value=\"" + escape(s.getRollNo()) + "\">"
-                    + escape(s.getRollNo()) + " - " + escape(s.getName()) + "</option>\n");
-        }
+        String studentOptions = students.stream()
+                .map(s -> "<option value=\"" + escape(s.getRollNo()) + "\">"
+                        + escape(s.getRollNo()) + " - " + escape(s.getName()) + "</option>")
+                .collect(Collectors.joining("\n"));
 
-        StringBuilder companyOptions = new StringBuilder();
-        for (Company c : companies) {
-            companyOptions.append("<option value=\"" + escape(c.getName()) + "\">"
-                    + escape(c.getName()) + "</option>\n");
-        }
+        String companyOptions = companies.stream()
+                .map(c -> "<option value=\"" + escape(c.getName()) + "\">"
+                        + escape(c.getName()) + "</option>")
+                .collect(Collectors.joining("\n"));
 
-        StringBuilder rankRows = new StringBuilder();
-        int rank = 1;
-        for (Student s : manager.getRankedStudents()) {
-            rankRows.append("<tr><td class=\"num\">" + rank + "</td><td>" + escape(s.getRollNo())
-                    + "</td><td>" + escape(s.getName()) + "</td><td class=\"cgpa\">"
-                    + s.getCgpa() + "</td><td class=\"num\">" + s.getBacklogs() + "</td></tr>\n");
-            rank++;
-        }
+        List<Student> ranked = manager.getRankedStudents();
+        String rankRows = java.util.stream.IntStream.range(0, ranked.size())
+                .mapToObj(i -> {
+                    Student s = ranked.get(i);
+                    return "<tr><td class=\"num\">" + (i + 1) + "</td><td>"
+                            + escape(s.getRollNo()) + "</td><td>" + escape(s.getName())
+                            + "</td><td class=\"cgpa\">" + s.getCgpa()
+                            + "</td><td class=\"num\">" + s.getBacklogs() + "</td></tr>";
+                })
+                .collect(Collectors.joining("\n"));
 
-        StringBuilder eligibleBlocks = new StringBuilder();
-        for (Company c : companies) {
-            eligibleBlocks.append("<div class=\"company-block\">\n");
-            eligibleBlocks.append("<div class=\"company-head\">\n");
-            eligibleBlocks.append("<span class=\"company-name\">" + escape(c.getName()) + "</span>\n");
-            eligibleBlocks.append("<span class=\"company-rule\">Minimum CGPA " + c.getMinCgpa()
-                    + " &middot; Maximum Backlogs " + c.getMaxBacklogs() + "</span>\n");
-            eligibleBlocks.append("</div>\n");
-            ArrayList<Student> eligible = getEligible(c.getName());
-            if (eligible.isEmpty()) {
-                eligibleBlocks.append("<p class=\"empty\">No eligible students.</p>\n");
-            } else {
-                eligibleBlocks.append("<ul class=\"chips\">\n");
-                for (Student s : eligible) {
-                    eligibleBlocks.append("<li class=\"chip\">" + escape(s.getName())
-                            + " <strong>" + s.getCgpa() + "</strong></li>\n");
-                }
-                eligibleBlocks.append("</ul>\n");
-            }
-            eligibleBlocks.append("</div>\n");
-        }
+        String eligibleBlocks = companies.stream()
+                .map(c -> {
+                    List<Student> eligible = getEligible(c.getName());
+                    String body;
+                    if (eligible.isEmpty()) {
+                        body = "<p class=\"empty\">No eligible students.</p>";
+                    } else {
+                        body = "<ul class=\"chips\">"
+                                + eligible.stream()
+                                        .map(s -> "<li class=\"chip\">" + escape(s.getName())
+                                                + " <strong>" + s.getCgpa() + "</strong></li>")
+                                        .collect(Collectors.joining())
+                                + "</ul>";
+                    }
+                    return "<div class=\"company-block\">\n<div class=\"company-head\">\n"
+                            + "<span class=\"company-name\">" + escape(c.getName()) + "</span>\n"
+                            + "<span class=\"company-rule\">Minimum CGPA " + c.getMinCgpa()
+                            + " &middot; Maximum Backlogs " + c.getMaxBacklogs() + "</span>\n"
+                            + "</div>\n" + body + "\n</div>";
+                })
+                .collect(Collectors.joining("\n"));
+
+        // groupingBy + counting rendered as a small table (streams, Lecture 23).
+        String branchRows = manager.branchWiseCount().entrySet().stream()
+                .map(e -> "<tr><td>" + escape(e.getKey()) + "</td><td class=\"num\">"
+                        + e.getValue() + "</td></tr>")
+                .collect(Collectors.joining("\n"));
+
+        String topRows = manager.getTopStudents(3).stream()
+                .map(s -> "<li class=\"chip\">" + escape(s.getName()) + " <strong>"
+                        + s.getCgpa() + "</strong></li>")
+                .collect(Collectors.joining());
 
         page = page.replace("{{MESSAGE}}", message);
-        page = page.replace("{{STUDENT_ROWS}}", studentRows.toString());
+        page = page.replace("{{STUDENT_ROWS}}", studentRows);
         page = page.replace("{{STUDENT_COUNT}}", String.valueOf(students.size()));
         page = page.replace("{{COMPANY_COUNT}}", String.valueOf(companies.size()));
-        page = page.replace("{{COMPANY_ROWS}}", companyRows.toString());
-        page = page.replace("{{STUDENT_OPTIONS}}", studentOptions.toString());
-        page = page.replace("{{COMPANY_OPTIONS}}", companyOptions.toString());
-        page = page.replace("{{RANK_ROWS}}", rankRows.toString());
-        page = page.replace("{{ELIGIBLE_BLOCKS}}", eligibleBlocks.toString());
-        page = page.replace("{{TOP_CGPA}}", String.valueOf(topCgpa(students)));
-        page = page.replace("{{NO_BACKLOG}}", String.valueOf(countNoBacklog(students)));
+        page = page.replace("{{COMPANY_ROWS}}", companyRows);
+        page = page.replace("{{STUDENT_OPTIONS}}", studentOptions);
+        page = page.replace("{{COMPANY_OPTIONS}}", companyOptions);
+        page = page.replace("{{RANK_ROWS}}", rankRows);
+        page = page.replace("{{ELIGIBLE_BLOCKS}}", eligibleBlocks);
+        page = page.replace("{{BRANCH_ROWS}}", branchRows);
+        page = page.replace("{{TOP_STUDENTS}}", topRows);
+        page = page.replace("{{TOP_CGPA}}", String.format("%.2f", manager.topCgpa()));
+        page = page.replace("{{AVG_CGPA}}", String.format("%.2f", manager.averageCgpa()));
+        page = page.replace("{{NO_BACKLOG}}", String.valueOf(manager.countNoBacklog()));
 
         sendHtml(ex, page);
     }
@@ -176,6 +227,8 @@ public class WebApp {
             result = e.getMessage();
         }
 
+        activityLog.record("CHECK roll=" + roll + " company=" + companyName);
+
         page = page.replace("{{CLASS}}", style);
         page = page.replace("{{RESULT}}", escape(result));
         sendHtml(ex, page);
@@ -183,44 +236,76 @@ public class WebApp {
 
     private static void addStudent(HttpExchange ex) throws IOException {
         HashMap<String, String> form = parseForm(readBody(ex));
-        String message;
         String roll = text(form, "roll");
-        if (manager.findStudent(roll) != null) {
-            message = "Roll number " + roll + " already exists.";
-        } else {
-            try {
-                Student s = new Student(roll, text(form, "name"), text(form, "branch"),
-                        Double.parseDouble(text(form, "cgpa")),
-                        Integer.parseInt(text(form, "backlogs")));
-                manager.addStudent(s);
-                message = "Student " + roll + " added.";
-            } catch (InvalidDataException e) {
-                message = "Could not add student: " + e.getMessage();
-            } catch (NumberFormatException e) {
-                message = "Could not add student: CGPA and backlogs must be numbers.";
+        String message;
+
+        try {
+            Student s = new Student(roll, text(form, "name"), text(form, "branch"),
+                    Double.parseDouble(text(form, "cgpa")),
+                    Integer.parseInt(text(form, "backlogs")));
+
+            // Result<T> carries success + reason, so no string sniffing is needed.
+            Result<Student> result = manager.addStudent(s);
+            message = result.getMessage();
+
+            if (result.isSuccess()) {
+                manager.saveStudentsToCsv(STUDENTS_CSV);
+                activityLog.record("ADD student " + roll);
             }
+        } catch (InvalidDataException e) {
+            message = "Could not add student: " + e.getMessage();
+        } catch (NumberFormatException e) {
+            message = "Could not add student: CGPA and backlogs must be numbers.";
+        } catch (IOException e) {
+            message = "Student added in memory, but CSV could not be written: " + e.getMessage();
         }
+
         redirect(ex, "/?msg=" + URLEncoder.encode(message, StandardCharsets.UTF_8));
     }
 
     private static void addCompany(HttpExchange ex) throws IOException {
         HashMap<String, String> form = parseForm(readBody(ex));
-        String message;
         String name = text(form, "name");
-        if (manager.findCompany(name) != null) {
-            message = "Company " + name + " already exists.";
-        } else {
-            try {
-                Company c = new Company(name, Double.parseDouble(text(form, "minCgpa")),
-                        Integer.parseInt(text(form, "maxBacklogs")));
-                manager.addCompany(c);
-                message = "Company " + name + " added.";
-            } catch (InvalidDataException e) {
-                message = "Could not add company: " + e.getMessage();
-            } catch (NumberFormatException e) {
-                message = "Could not add company: CGPA and backlogs must be numbers.";
+        String message;
+
+        try {
+            Company c = new Company(name, Double.parseDouble(text(form, "minCgpa")),
+                    Integer.parseInt(text(form, "maxBacklogs")));
+
+            Result<Company> result = manager.addCompany(c);
+            message = result.getMessage();
+
+            if (result.isSuccess()) {
+                manager.saveCompaniesToCsv(COMPANIES_CSV);
+                activityLog.record("ADD company " + name);
             }
+        } catch (InvalidDataException e) {
+            message = "Could not add company: " + e.getMessage();
+        } catch (NumberFormatException e) {
+            message = "Could not add company: CGPA and backlogs must be numbers.";
+        } catch (IOException e) {
+            message = "Company added in memory, but CSV could not be written: " + e.getMessage();
         }
+
+        redirect(ex, "/?msg=" + URLEncoder.encode(message, StandardCharsets.UTF_8));
+    }
+
+    private static void deleteStudent(HttpExchange ex) throws IOException {
+        HashMap<String, String> form = parseForm(readBody(ex));
+        String roll = text(form, "roll");
+
+        Result<Student> result = manager.deleteStudent(roll);
+        String message = result.getMessage();
+
+        if (result.isSuccess()) {
+            try {
+                manager.saveStudentsToCsv(STUDENTS_CSV);
+            } catch (IOException e) {
+                message = "Student deleted in memory, but CSV could not be written.";
+            }
+            activityLog.record("DELETE student " + roll);
+        }
+
         redirect(ex, "/?msg=" + URLEncoder.encode(message, StandardCharsets.UTF_8));
     }
 
@@ -228,6 +313,12 @@ public class WebApp {
         String report;
         try {
             report = manager.buildReport();
+            manager.exportReport(REPORT_FILE);
+            manager.saveStudentsToCsv(STUDENTS_CSV);
+            activityLog.record("EXPORT report + CSV");
+        } catch (IOException e) {
+            sendText(ex, "Could not write the report: " + e.getMessage());
+            return;
         } catch (RuntimeException e) {
             sendText(ex, "Could not build the report: " + e.getMessage());
             return;
@@ -277,41 +368,11 @@ public class WebApp {
         return "<span class=\"pill bad\">" + backlogs + "</span>";
     }
 
-    private static double topCgpa(ArrayList<Student> students) {
-        double top = 0.0;
-        for (Student s : students) {
-            if (s.getCgpa() > top) {
-                top = s.getCgpa();
-            }
-        }
-        return top;
-    }
-
-    private static int countNoBacklog(ArrayList<Student> students) {
-        int count = 0;
-        for (Student s : students) {
-            if (s.getBacklogs() == 0) {
-                count++;
-            }
-        }
-        return count;
-    }
-
-    private static int countEligible(Company company) {
-        int count = 0;
-        for (Student s : manager.getAllStudents()) {
-            if (company.isEligible(s)) {
-                count++;
-            }
-        }
-        return count;
-    }
-
-    private static ArrayList<Student> getEligible(String companyName) {
+    private static List<Student> getEligible(String companyName) {
         try {
             return manager.getEligibleStudents(companyName);
         } catch (InvalidDataException e) {
-            return new ArrayList<Student>();
+            return new ArrayList<>();
         }
     }
 
@@ -352,7 +413,7 @@ public class WebApp {
     }
 
     private static HashMap<String, String> parseForm(String text) {
-        HashMap<String, String> map = new HashMap<String, String>();
+        HashMap<String, String> map = new HashMap<>();
         if (text == null || text.length() == 0) {
             return map;
         }

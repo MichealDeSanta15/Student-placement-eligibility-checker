@@ -42,6 +42,10 @@
 <span class="stat-num" data-value="{{NO_BACKLOG}}">{{NO_BACKLOG}}</span>
 <span class="stat-label">No Backlogs</span>
 </div>
+<div class="stat">
+<span class="stat-num" data-value="{{AVG_CGPA}}">{{AVG_CGPA}}</span>
+<span class="stat-label">Average CGPA</span>
+</div>
 </section>
 
 <nav class="tabs">
@@ -49,6 +53,7 @@
 <button class="tab" data-tab="companies">Companies</button>
 <button class="tab" data-tab="check">Check Eligibility</button>
 <button class="tab" data-tab="ranking">Ranking</button>
+<button class="tab" data-tab="stats">Statistics</button>
 <button class="tab" data-tab="manage">Add Records</button>
 </nav>
 
@@ -63,7 +68,7 @@
 <div class="table-wrap">
 <table id="studentTable">
 <thead>
-<tr><th class="col-roll">Roll No</th><th>Name</th><th class="col-branch">Branch</th><th class="cgpa col-cgpa">CGPA</th><th class="num col-back">Backlogs</th></tr>
+<tr><th class="col-roll">Roll No</th><th>Name</th><th class="col-branch">Branch</th><th class="cgpa col-cgpa">CGPA</th><th class="num col-back">Backlogs</th><th class="num">Action</th></tr>
 </thead>
 <tbody>
 {{STUDENT_ROWS}}
@@ -124,6 +129,30 @@
 {{RANK_ROWS}}
 </tbody>
 </table>
+</div>
+</section>
+
+<section class="panel" id="stats">
+<h2>Statistics</h2>
+<p class="small">Built with Stream API terminal operations: groupingBy, counting, distinct, limit, average.</p>
+<div class="card">
+<h3 class="card-title">Students per branch</h3>
+<div class="table-wrap">
+<table>
+<thead>
+<tr><th>Branch</th><th class="num">Students</th></tr>
+</thead>
+<tbody>
+{{BRANCH_ROWS}}
+</tbody>
+</table>
+</div>
+</div>
+<div class="card">
+<h3 class="card-title">Top 3 by CGPA</h3>
+<ul class="chips">
+{{TOP_STUDENTS}}
+</ul>
 </div>
 </section>
 
